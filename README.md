@@ -87,6 +87,22 @@ Run `gnhf` from inside a Git repository with a clean working tree. If you are st
 npm install -g gnhf
 ```
 
+**Homebrew**
+
+```sh
+brew install gnhf
+```
+
+**Nix**
+
+```sh
+nix profile install github:kunchenguid/gnhf
+# or run once without installing:
+nix run github:kunchenguid/gnhf -- --help
+```
+
+From a checkout: `nix build` produces `result/bin/gnhf`.
+
 **From source**
 
 ```sh
