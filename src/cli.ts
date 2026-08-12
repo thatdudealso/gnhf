@@ -37,6 +37,7 @@ import {
   createWorktree,
   removeWorktree,
   listWorktreePaths,
+  getBranchCommitCount,
   getBranchDiffStats,
   type BranchDiffStats,
 } from "./core/git.js";
@@ -695,6 +696,7 @@ program
       let effectiveCwd = cwd;
       let worktreePath: string | null = null;
       let worktreeCleanup: (() => void) | null = null;
+      let preserveWorktree = (): boolean => false;
 
       const currentBranch = getCurrentBranch(cwd);
       const onGnhfBranch = currentBranch.startsWith("gnhf/");
@@ -767,7 +769,7 @@ program
           // crash to .catch to die to process.exit(1)).
           const exitCleanup = worktreeCleanup;
           process.on("exit", () => {
-            if (worktreeCleanup === exitCleanup) {
+            if (worktreeCleanup === exitCleanup && !preserveWorktree()) {
               exitCleanup();
             }
           });
@@ -980,6 +982,24 @@ program
           ...(options.push ? { push: true } : {}),
         },
       );
+      preserveWorktree = (): boolean => {
+        const state = orchestrator.getState();
+        if (!worktreePath) return false;
+
+        try {
+          if (getBranchCommitCount(runInfo.baseCommit, effectiveCwd) > 0) {
+            worktreeCleanup = null;
+            return true;
+          }
+        } catch {
+          worktreeCleanup = null;
+          return true;
+        }
+
+        if (!state.hasPendingCommitFailure) return false;
+        worktreeCleanup = null;
+        return true;
+      };
       let shutdownSignal: NodeJS.Signals | null = null;
       let forceShutdownRequested = false;
 
@@ -1151,11 +1171,7 @@ program
         }
 
         if (worktreePath) {
-          if (
-            finalState.commitCount > 0 ||
-            finalState.hasPendingCommitFailure
-          ) {
-            worktreeCleanup = null;
+          if (preserveWorktree()) {
             console.error(
               `\n  gnhf: worktree preserved at ${worktreePath}` +
                 `\n  gnhf: merge the branch and remove with: git worktree remove "${worktreePath}"\n`,
