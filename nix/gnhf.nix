@@ -56,6 +56,14 @@ stdenv.mkDerivation (finalAttrs: {
     runHook postInstall
   '';
 
+  doInstallCheck = true;
+
+  installCheckPhase = ''
+    runHook preInstallCheck
+    HOME="$(mktemp -d)" "$out/bin/gnhf" --help >/dev/null
+    runHook postInstallCheck
+  '';
+
   meta = {
     description = packageJson.description;
     homepage = "https://github.com/kunchenguid/gnhf";
