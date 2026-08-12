@@ -306,12 +306,14 @@ async function runCliWithMocks(
 
 async function runSigintCliTest({
   forceOnSecondSigint,
+  exitAfterStart = false,
   initialStatus = "running",
   worktree = false,
   commitCount = 0,
   hasPendingCommitFailure = false,
 }: {
   forceOnSecondSigint: boolean;
+  exitAfterStart?: boolean;
   initialStatus?: "running" | "aborted" | "stopped";
   worktree?: boolean;
   commitCount?: number;
@@ -431,6 +433,11 @@ async function runSigintCliTest({
         if (forceOnSecondSigint) {
           return new Promise<void>(() => {});
         }
+        if (exitAfterStart) {
+          return new Promise<void>((resolve) => {
+            resolveStart = resolve;
+          });
+        }
         if (initialStatus !== "running") {
           return Promise.resolve();
         }
@@ -467,11 +474,16 @@ async function runSigintCliTest({
       expect(signalHandlers.has("SIGINT")).toBe(true);
     });
 
-    signalHandlers.get("SIGINT")?.();
+    if (exitAfterStart) {
+      for (const handler of exitHandlers) handler();
+      resolveStart();
+    } else {
+      signalHandlers.get("SIGINT")?.();
+    }
     if (forceOnSecondSigint) {
       signalHandlers.get("SIGINT")?.();
       await vi.advanceTimersByTimeAsync(5_000);
-    } else {
+    } else if (!exitAfterStart) {
       await Promise.resolve();
       if (rendererStop.mock.calls.length === 0 && initialStatus !== "running") {
         rendererStop();
@@ -2812,6 +2824,17 @@ describe("cli", () => {
     expect(exitSpy).toHaveBeenCalledWith(130);
     expect(removeWorktree).not.toHaveBeenCalled();
     exitSpy.mockRestore();
+  });
+
+  it("preserves a committed worktree from exit cleanup", async () => {
+    const { removeWorktree } = await runSigintCliTest({
+      forceOnSecondSigint: false,
+      exitAfterStart: true,
+      worktree: true,
+      commitCount: 1,
+    });
+
+    expect(removeWorktree).not.toHaveBeenCalled();
   });
 
   it("preserves pending commit repair work when force shutdown exits with SIGINT", async () => {

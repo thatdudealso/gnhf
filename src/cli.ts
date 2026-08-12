@@ -695,6 +695,7 @@ program
       let effectiveCwd = cwd;
       let worktreePath: string | null = null;
       let worktreeCleanup: (() => void) | null = null;
+      let preserveWorktree = (): boolean => false;
 
       const currentBranch = getCurrentBranch(cwd);
       const onGnhfBranch = currentBranch.startsWith("gnhf/");
@@ -767,7 +768,7 @@ program
           // crash to .catch to die to process.exit(1)).
           const exitCleanup = worktreeCleanup;
           process.on("exit", () => {
-            if (worktreeCleanup === exitCleanup) {
+            if (worktreeCleanup === exitCleanup && !preserveWorktree()) {
               exitCleanup();
             }
           });
@@ -980,12 +981,8 @@ program
           ...(options.push ? { push: true } : {}),
         },
       );
-      const preserveWorktree = (
-        state: Pick<
-          ReturnType<typeof orchestrator.getState>,
-          "commitCount" | "hasPendingCommitFailure"
-        >,
-      ): boolean => {
+      preserveWorktree = (): boolean => {
+        const state = orchestrator.getState();
         if (
           !worktreePath ||
           (state.commitCount === 0 && !state.hasPendingCommitFailure)
@@ -1003,7 +1000,6 @@ program
         if (forceShutdownRequested) return;
         forceShutdownRequested = true;
         shutdownSignal = signal;
-        preserveWorktree(orchestrator.getState());
         appendDebugLog(`signal:${signal}`);
         renderer.stop();
       };
@@ -1168,7 +1164,7 @@ program
         }
 
         if (worktreePath) {
-          if (preserveWorktree(finalState)) {
+          if (preserveWorktree()) {
             console.error(
               `\n  gnhf: worktree preserved at ${worktreePath}` +
                 `\n  gnhf: merge the branch and remove with: git worktree remove "${worktreePath}"\n`,
