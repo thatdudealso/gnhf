@@ -307,30 +307,41 @@ async function runCliWithMocks(
 async function runSigintCliTest({
   forceOnSecondSigint,
   initialStatus = "running",
+  worktree = false,
+  commitCount = 0,
+  hasPendingCommitFailure = false,
 }: {
   forceOnSecondSigint: boolean;
   initialStatus?: "running" | "aborted" | "stopped";
+  worktree?: boolean;
+  commitCount?: number;
+  hasPendingCommitFailure?: boolean;
 }): Promise<{
   exitSpy: ReturnType<typeof vi.spyOn>;
   consoleError: ReturnType<typeof vi.spyOn>;
   orchestratorStop: ReturnType<typeof vi.fn>;
   orchestratorRequestGracefulStop: ReturnType<typeof vi.fn>;
   rendererStop: ReturnType<typeof vi.fn>;
+  removeWorktree: ReturnType<typeof vi.fn>;
 }> {
   const originalArgv = [...process.argv];
   const stdoutWrite = vi
     .spyOn(process.stdout, "write")
     .mockImplementation(() => true);
   const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-  const exitSpy = vi
-    .spyOn(process, "exit")
-    .mockImplementation((() => undefined) as typeof process.exit);
+  const exitHandlers = new Set<() => void>();
+  const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
+    for (const handler of exitHandlers) handler();
+  }) as typeof process.exit);
   const processOn = vi.spyOn(process, "on");
   const processOff = vi.spyOn(process, "off");
   const signalHandlers = new Map<string, () => void>();
   processOn.mockImplementation(((event: string, listener: () => void) => {
     if (event === "SIGINT" || event === "SIGTERM") {
       signalHandlers.set(event, listener);
+    }
+    if (event === "exit") {
+      exitHandlers.add(listener);
     }
     return process;
   }) as typeof process.on);
@@ -347,7 +358,7 @@ async function runSigintCliTest({
     currentIteration: 0,
     totalInputTokens: 0,
     totalOutputTokens: 0,
-    commitCount: 0,
+    commitCount,
     iterations: [],
     successCount: 0,
     failCount: 0,
@@ -355,6 +366,7 @@ async function runSigintCliTest({
     startTime: new Date("2026-01-01T00:00:00Z"),
     waitingUntil: null,
     lastMessage: null,
+    hasPendingCommitFailure,
   };
   const rendererStop = vi.fn(() => {
     resolveRendererExit();
@@ -392,11 +404,17 @@ async function runSigintCliTest({
       preventSleep: false,
     })),
   }));
+  const removeWorktree = vi.fn();
   vi.doMock("./core/git.js", () => ({
     ensureCleanWorkingTree: vi.fn(),
     createBranch: vi.fn(),
     getHeadCommit: vi.fn(() => "abc123"),
     getCurrentBranch: vi.fn(() => "main"),
+    getRepoRootDir: vi.fn(() => "/repo"),
+    createWorktree: vi.fn(),
+    removeWorktree,
+    listWorktreePaths: vi.fn(() => new Set()),
+    worktreeExists: vi.fn(() => false),
   }));
   vi.doMock("./core/run.js", () => ({
     setupRun: vi.fn(() => stubRunInfo),
@@ -435,7 +453,12 @@ async function runSigintCliTest({
     },
   }));
 
-  process.argv = ["node", "gnhf", "ship it"];
+  process.argv = [
+    "node",
+    "gnhf",
+    "ship it",
+    ...(worktree ? ["--worktree"] : []),
+  ];
 
   try {
     const cliPromise = import("./cli.js");
@@ -462,6 +485,7 @@ async function runSigintCliTest({
       orchestratorStop,
       orchestratorRequestGracefulStop,
       rendererStop,
+      removeWorktree,
     };
   } finally {
     process.argv = originalArgv;
@@ -2774,6 +2798,32 @@ describe("cli", () => {
     expect(rendererStop).toHaveBeenCalledTimes(1);
     expect(orchestratorStop).toHaveBeenCalledTimes(1);
     expect(exitSpy).toHaveBeenCalledWith(130);
+    exitSpy.mockRestore();
+  });
+
+  it("preserves a committed worktree when force shutdown exits with SIGINT", async () => {
+    vi.useFakeTimers();
+    const { exitSpy, removeWorktree } = await runSigintCliTest({
+      forceOnSecondSigint: true,
+      worktree: true,
+      commitCount: 1,
+    });
+
+    expect(exitSpy).toHaveBeenCalledWith(130);
+    expect(removeWorktree).not.toHaveBeenCalled();
+    exitSpy.mockRestore();
+  });
+
+  it("preserves pending commit repair work when force shutdown exits with SIGINT", async () => {
+    vi.useFakeTimers();
+    const { exitSpy, removeWorktree } = await runSigintCliTest({
+      forceOnSecondSigint: true,
+      worktree: true,
+      hasPendingCommitFailure: true,
+    });
+
+    expect(exitSpy).toHaveBeenCalledWith(130);
+    expect(removeWorktree).not.toHaveBeenCalled();
     exitSpy.mockRestore();
   });
 

@@ -980,6 +980,22 @@ program
           ...(options.push ? { push: true } : {}),
         },
       );
+      const preserveWorktree = (
+        state: Pick<
+          ReturnType<typeof orchestrator.getState>,
+          "commitCount" | "hasPendingCommitFailure"
+        >,
+      ): boolean => {
+        if (
+          !worktreePath ||
+          (state.commitCount === 0 && !state.hasPendingCommitFailure)
+        ) {
+          return false;
+        }
+
+        worktreeCleanup = null;
+        return true;
+      };
       let shutdownSignal: NodeJS.Signals | null = null;
       let forceShutdownRequested = false;
 
@@ -987,6 +1003,7 @@ program
         if (forceShutdownRequested) return;
         forceShutdownRequested = true;
         shutdownSignal = signal;
+        preserveWorktree(orchestrator.getState());
         appendDebugLog(`signal:${signal}`);
         renderer.stop();
       };
@@ -1151,11 +1168,7 @@ program
         }
 
         if (worktreePath) {
-          if (
-            finalState.commitCount > 0 ||
-            finalState.hasPendingCommitFailure
-          ) {
-            worktreeCleanup = null;
+          if (preserveWorktree(finalState)) {
             console.error(
               `\n  gnhf: worktree preserved at ${worktreePath}` +
                 `\n  gnhf: merge the branch and remove with: git worktree remove "${worktreePath}"\n`,
