@@ -37,6 +37,7 @@ import {
   createWorktree,
   removeWorktree,
   listWorktreePaths,
+  getBranchCommitCount,
   getBranchDiffStats,
   type BranchDiffStats,
 } from "./core/git.js";
@@ -983,13 +984,19 @@ program
       );
       preserveWorktree = (): boolean => {
         const state = orchestrator.getState();
-        if (
-          !worktreePath ||
-          (state.commitCount === 0 && !state.hasPendingCommitFailure)
-        ) {
-          return false;
+        if (!worktreePath) return false;
+
+        try {
+          if (getBranchCommitCount(runInfo.baseCommit, effectiveCwd) > 0) {
+            worktreeCleanup = null;
+            return true;
+          }
+        } catch {
+          worktreeCleanup = null;
+          return true;
         }
 
+        if (!state.hasPendingCommitFailure) return false;
         worktreeCleanup = null;
         return true;
       };

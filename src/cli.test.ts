@@ -310,6 +310,7 @@ async function runSigintCliTest({
   initialStatus = "running",
   worktree = false,
   commitCount = 0,
+  branchCommitCount = commitCount,
   hasPendingCommitFailure = false,
 }: {
   forceOnSecondSigint: boolean;
@@ -317,6 +318,7 @@ async function runSigintCliTest({
   initialStatus?: "running" | "aborted" | "stopped";
   worktree?: boolean;
   commitCount?: number;
+  branchCommitCount?: number | Error;
   hasPendingCommitFailure?: boolean;
 }): Promise<{
   exitSpy: ReturnType<typeof vi.spyOn>;
@@ -417,6 +419,10 @@ async function runSigintCliTest({
     removeWorktree,
     listWorktreePaths: vi.fn(() => new Set()),
     worktreeExists: vi.fn(() => false),
+    getBranchCommitCount: vi.fn(() => {
+      if (branchCommitCount instanceof Error) throw branchCommitCount;
+      return branchCommitCount;
+    }),
   }));
   vi.doMock("./core/run.js", () => ({
     setupRun: vi.fn(() => stubRunInfo),
@@ -2831,7 +2837,18 @@ describe("cli", () => {
       forceOnSecondSigint: false,
       exitAfterStart: true,
       worktree: true,
-      commitCount: 1,
+      branchCommitCount: 1,
+    });
+
+    expect(removeWorktree).not.toHaveBeenCalled();
+  });
+
+  it("preserves a worktree when exit commit inspection fails", async () => {
+    const { removeWorktree } = await runSigintCliTest({
+      forceOnSecondSigint: false,
+      exitAfterStart: true,
+      worktree: true,
+      branchCommitCount: new Error("git unavailable"),
     });
 
     expect(removeWorktree).not.toHaveBeenCalled();
